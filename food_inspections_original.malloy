@@ -1,0 +1,107 @@
+source: inspections is duckdb.table(
+  'https://huggingface.co/datasets/yangsuyu/chicago-food-inspections/resolve/main/Food_Inspections_zstd.parquet'
+) extend {
+
+  primary_key: inspection_id
+
+  rename:
+    zip_code is zip
+
+  dimension:
+    // Indicates whether an inspection resulted in failure.
+    is_failed is results = 'Fail'
+
+    // Indicates whether an inspection has recorded violations.
+    is_violation_recorded is violations != null and violations != ''
+
+    // Calendar year of the inspection.
+    # number="0"
+    inspection_year is date_part!number('year', inspection_date)
+
+    // Simplified risk classification for each facility.
+    risk_category is
+      pick 'High' when risk = 'Risk 1 (High)'
+      pick 'Medium' when risk = 'Risk 2 (Medium)'
+      pick 'Low' when risk = 'Risk 3 (Low)'
+      else 'Other'
+
+  measure:
+    // Total number of food inspection records.
+    total_inspections is count()
+
+    // Number of inspections that resulted in failure.
+    failed_inspections is total_inspections {
+      where: is_failed
+    }
+
+    // Share of all inspections that resulted in failure.
+    # percent
+    failure_rate is failed_inspections / total_inspections
+
+    // Number of inspections with recorded violations.
+    inspections_with_violations is total_inspections {
+      where: is_violation_recorded
+    }
+
+    // Share of all inspections with recorded violations.
+    # percent
+    violation_rate is inspections_with_violations / total_inspections
+
+  view:
+    // Compares failure rates between restaurants and grocery stores.
+    # bar_chart
+    by_facility_type is {
+      where: facility_type = 'Restaurant' | 'Grocery Store'
+      group_by: facility_type
+      aggregate: failure_rate
+      order_by: failure_rate desc
+    }
+
+    // Shows annual trends in food inspection failure rates.
+    # line_chart
+    by_year is {
+      group_by: inspection_year
+      aggregate: failure_rate
+      order_by: inspection_year
+      limit: 30
+    }
+
+    // Compares inspection failure rates across risk categories.
+    # bar_chart
+    by_risk is {
+      group_by: risk_category
+      aggregate: failure_rate
+      order_by: failure_rate desc
+    }
+
+    // Shows the percentage of inspections with recorded violations by inspection result.
+    # bar_chart
+    by_result is {
+      group_by: results
+      aggregate: violation_rate
+      order_by: violation_rate desc
+    }
+
+    // Identifies the ten ZIP codes with the highest number of failed inspections.
+    # bar_chart
+    by_zip is {
+      group_by: zip_code
+      aggregate: failed_inspections
+      order_by: failed_inspections desc
+      limit: 10
+    }
+
+    // Combines annual trends and risk profiles for each facility type.
+    facility_profile is {
+      where: facility_type = 'Restaurant' | 'Grocery Store'
+      group_by: facility_type
+      aggregate:
+        total_inspections
+        failed_inspections
+        failure_rate
+      nest:
+        by_year
+        by_risk
+      order_by: total_inspections desc
+    }
+}
