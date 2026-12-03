@@ -1,0 +1,48 @@
+##! experimental.givens
+import "food_inspections.malloy"
+
+// Dashboard menus. The empty filter f'' means "show all data".
+given:
+  # label="Risk Level" control=select suggest { query=risk_suggest dimension=risk_category }
+  RISK_LEVEL :: filter<string> is f''
+
+  # label="Facility Type" control=multiselect suggest { query=facility_suggest dimension=facility_type }
+  FACILITY_TYPE :: filter<string> is f''
+
+  # label="Inspection Date"
+  INSPECTION_DATE :: filter<date> is f''
+
+  # label="ZIP Code" suggest { query=zip_suggest dimension=zip_code_label }
+  ZIP_CODE :: filter<string> is f''
+
+// Menu options. Each list follows the other menus, but not its own value.
+query: risk_suggest is inspections -> {
+  where:
+    facility_type ~ $FACILITY_TYPE,
+    inspection_date ~ $INSPECTION_DATE,
+    zip_code_label ~ $ZIP_CODE
+  group_by: risk_category
+  order_by: risk_category
+}
+
+query: facility_suggest is inspections -> {
+  where:
+    facility_type is not null,
+    risk_category ~ $RISK_LEVEL,
+    inspection_date ~ $INSPECTION_DATE,
+    zip_code_label ~ $ZIP_CODE
+  group_by: facility_type
+  order_by: facility_type
+  limit: 600
+}
+
+query: zip_suggest is inspections -> {
+  where:
+    zip_code is not null,
+    risk_category ~ $RISK_LEVEL,
+    facility_type ~ $FACILITY_TYPE,
+    inspection_date ~ $INSPECTION_DATE
+  group_by: zip_code_label
+  order_by: zip_code_label
+  limit: 500
+}

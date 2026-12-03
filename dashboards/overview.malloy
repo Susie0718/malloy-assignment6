@@ -1,0 +1,39 @@
+##! experimental.givens
+import "../food_inspections.malloy"
+import "../givens.malloy"
+
+#" Failure rate is the percentage of all inspection records that resulted in failure. 2026 data is incomplete (through November 10, 2026). Rankings include only groups with at least 100 inspections in the current selection, because rates from very small groups are unreliable. In a custom date range, the end date is not included: to include your intended last day, select the following day.
+# artifact { title="Chicago Food Safety Inspection Dashboard" } dashboard {columns=6}
+query: overview is inspections -> {
+  where:
+    risk_category ~ $RISK_LEVEL,
+    facility_type ~ $FACILITY_TYPE,
+    inspection_date ~ $INSPECTION_DATE,
+    zip_code_label ~ $ZIP_CODE
+  # colspan=2
+  aggregate:
+    # label="Total Inspections"
+    total_inspections
+    # label="Failed Inspections"
+    failed_inspections
+    # label="Failure Rate (% of all inspection records)"
+    failure_rate
+  # colspan=6
+  nest:
+    # break
+    # label="How has the failure rate changed over time? (2026 is incomplete)"
+    # line_chart { x=inspection_year y=failure_rate }
+    by_year
+    # label="Which facility types fail most often? (100+ inspections)"
+    top_facility_types is top_facility_types_by_failure_rate
+    # label="Which ZIP codes fail most often? (100+ inspections)"
+    top_zips is top_zips_by_failure_rate
+    # colspan=3
+    # label="Facility type inspection counts"
+    # -bar_chart
+    facility_counts is top_facility_types_by_failure_rate
+    # colspan=3
+    # label="ZIP code inspection counts"
+    # -bar_chart
+    zip_counts is top_zips_by_failure_rate
+}

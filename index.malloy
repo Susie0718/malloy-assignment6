@@ -1,0 +1,4 @@
+##" Chicago food inspections since 2010: results and failure rates by date, facility type, risk level and ZIP code.
+import "food_inspections.malloy"
+
+export { inspections }
