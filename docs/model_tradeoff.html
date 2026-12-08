@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model A vs Model B: Workload Trade-off · Chicago Food Inspections: Assignment 6</title>
+<link rel="stylesheet" href="./assets/site.css">
+
+</head>
+<body>
+<nav class="dash-nav"><a class="brand" href="./" title="Home" aria-label="Home"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10.2 12 3.5l9 6.7"/><path d="M5.2 8.9V20h13.6V8.9"/><path d="M9.6 20v-6.2h4.8V20"/></svg></a><div class="dash-pick" data-open="0"><button type="button" aria-haspopup="menu" aria-expanded="false" title="All datasets and dashboards"><span class="lbl">Model A vs Model B: Workload Trade-off</span><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="panel" role="menu"><div class="list"><div class="grp" data-open="1"><div class="kids"><a class="leaf" href="./model_comparison.html" title="Which inspection rule should Chicago use? Model A flags High-risk facilities. Model B flags High-risk facilities or one of 8 facility types that failed more often in 2010–2022. Both are tested on Pass / Pass w/ Conditions / Fail inspections from 2023 onward. For workload trade-off charts, see the &quot;Model A vs Model B: Workload Trade-off&quot; page." data-find="  model_comparison model a vs model b: inspection rule comparison">Model A vs Model B: Inspection Rule Comparison</a><a class="leaf on" href="./model_tradeoff.html" title="Model A vs Model B: inspection workload vs. failures caught, on evaluable inspections dated 2023-01-01 or later." data-find="  model_tradeoff model a vs model b: workload trade-off">Model A vs Model B: Workload Trade-off</a><a class="leaf" href="./overview.html" title="Failure rate is the percentage of all inspection records that resulted in failure. 2026 data is incomplete (through November 10, 2026). Rankings include only groups with at least 100 inspections in the current selection, because rates from very small groups are unreliable. In a custom date range, the end date is not included: to include your intended last day, select the following day." data-find="  overview chicago food safety inspection dashboard">Chicago Food Safety Inspection Dashboard</a><a class="leaf" href="./tradeoff_plotly.html" title="One wide row: per-model workload, recall, precision and gaps from the random benchmark, for the current filters.
+Workload vs. failures caught for Model A and Model B (Plotly version), on evaluable inspections dated 2023-01-01 or later." data-find="  tradeoff_plotly workload vs. failures caught (plotly)">Workload vs. Failures Caught (Plotly)</a><a class="leaf" href="./tradeoff_react.html" title="One wide row: per-model workload, recall, precision and gaps from the random benchmark, for the current filters.
+Workload vs. failures caught for Model A and Model B (React + useQuery version), on evaluable inspections dated 2023-01-01 or later." data-find="  tradeoff_react workload vs. failures caught (react + usequery)">Workload vs. Failures Caught (React + useQuery)</a><a class="leaf" href="./tradeoff_vega.html" title="One wide row: per-model workload, recall, precision and gaps from the random benchmark, for the current filters.
+Workload vs. failures caught for Model A and Model B (Vega-Lite version), on evaluable inspections dated 2023-01-01 or later." data-find="  tradeoff_vega workload vs. failures caught (vega-lite)">Workload vs. Failures Caught (Vega-Lite)</a></div></div></div></div></div></nav>
+<script>
+(function(){
+  var p=document.querySelector('.dash-pick'); if(!p) return;
+  var btn=p.querySelector(':scope>button'), inp=p.querySelector('.filter input');
+  var grps=[].slice.call(p.querySelectorAll('.grp'));
+  var none=p.querySelector('.empty');
+  // How the page rendered: which branch holds the dashboard you are on. A
+  // cleared search restores this rather than whatever the search expanded.
+  var init=grps.map(function(g){return g.dataset.open==='1';});
+  function setOpen(g,on){
+    g.dataset.open=on?'1':'0';
+    var b=g.querySelector('.branch'); if(b) b.setAttribute('aria-expanded',on?'true':'false');
+  }
+  function openState(on){
+    p.dataset.open=on?'1':'0';
+    btn.setAttribute('aria-expanded',on?'true':'false');
+    if(!on&&inp){inp.value='';apply('');}
+    if(on&&inp){inp.focus();}
+  }
+  function apply(q){
+    q=q.trim().toLowerCase();
+    var hits=0;
+    grps.forEach(function(g,i){
+      var ds=g.dataset.ds||'', dsHit=!!q&&ds.indexOf(q)>=0;
+      var any=false;
+      [].slice.call(g.querySelectorAll('.leaf')).forEach(function(a){
+        var hit=!q||dsHit||(a.dataset.find||'').indexOf(q)>=0;
+        a.style.display=hit?'':'none'; if(hit){any=true;hits++;}
+      });
+      g.style.display=any?'':'none';
+      // While searching, everything that survived is open; with the box empty,
+      // back to how the page rendered.
+      setOpen(g,q?any:init[i]);
+    });
+    if(none) none.hidden=!q||hits>0;
+  }
+  btn.addEventListener('click',function(e){e.stopPropagation();openState(p.dataset.open!=='1');});
+  grps.forEach(function(g){
+    var b=g.querySelector('.branch'); if(!b) return;
+    b.addEventListener('click',function(e){
+      e.stopPropagation();
+      setOpen(g,g.dataset.open!=='1');
+    });
+  });
+  if(inp){inp.addEventListener('input',function(){apply(inp.value);});
+          inp.addEventListener('click',function(e){e.stopPropagation();});}
+  // Chrome inside the panel is not a dismissal — padding and the filter row's
+  // margin used to bubble to the document handler and close the menu.
+  var panel=p.querySelector('.panel');
+  if(panel) panel.addEventListener('click',function(e){e.stopPropagation();});
+  document.addEventListener('click',function(){ if(p.dataset.open==='1') openState(false); });
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') openState(false); });
+})();
+</script>
+<div id="root"></div>
+<script>
+window.__DASHBOARD__ = {"name":"model_tradeoff","query":"ab_metrics","title":"Model A vs Model B: Workload Trade-off","description":"Model A vs Model B: inspection workload vs. failures caught, on evaluable inspections dated 2023-01-01 or later.","entryFile":"dashboards/model_tradeoff.malloy"};
+// Given SPECS (label/type/default/suggest) are introspected from the model's
+// given: declarations at BUILD time — the runtime reads them from here to draw
+// controls and seed initial values. Without them there are no controls and
+// every given starts empty.
+window.__GIVENS__ = [{"name":"INSPECTION_DATE","type":"filter\u003cdate\u003e","filterType":"date","default":"","tags":{"label":"Inspection Date"}},{"name":"ZIP_CODE","type":"filter\u003cstring\u003e","filterType":"string","default":"","tags":{"label":"ZIP Code"},"suggest":{"dimension":"zip_code_label","query":"zip_suggest"}}];
+// __INITIAL_GIVENS__ is NOT set here on purpose: the entry bundle sets it from
+// location.search using shared/givens-url, the same encoder the dev server uses.
+// An inline copy is what drifted last time (it stripped the dollar-sign prefix
+// the runtime keys off, so every shareable link fell back to defaults).
+</script>
+<script src="./assets/model-files.js"></script>
+<script type="module" src="./assets/model_tradeoff.js"></script>
+</body>
+</html>

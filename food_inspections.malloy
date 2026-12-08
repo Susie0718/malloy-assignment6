@@ -1,63 +1,260 @@
-#" One row per Chicago food inspection: results, failure rates, risk, facility type, ZIP code and date.
-#(agent) failure_rate is failed inspections divided by ALL inspection records, including visits such as Out of Business or No Entry.
-#(agent) 2026 is incomplete (last record 2026-11-10). Avoid the large violations column unless it is needed.
+##! experimental.access_modifiers
+
+#" One row per Chicago food inspection (2010–2026): results, failure rates, risk level, facility type, ZIP code, date, and an evaluation of two inspection-prioritization rules.
+#(agent) GRAIN: one row is one inspection visit, not one business. A business appears once per visit. total_inspections counts visits.
+#(agent) TWO DIFFERENT FAILURE RATES. failure_rate = Fail / ALL records (it includes Out of Business, No Entry, Not Ready and Business Not Located visits) and is used by the descriptive dashboard. evaluation_failure_rate = Fail / (Pass + Pass w/ Conditions + Fail) in the evaluation period only. Never mix them, and never use failure_rate as the base rate for the classification models.
+#(agent) CLASSIFICATION OUTCOME. Positive = results 'Fail'. Negative = 'Pass' or 'Pass w/ Conditions'. All other results are excluded from model evaluation (is_evaluable = false).
+#(agent) EVALUATION POPULATION. Every evaluation_* and model_a_* / model_b_* measure already restricts itself to evaluable inspections dated 2023-01-01 or later (the held-out evaluation period). Do not add these filters yourself and do not recompute precision, recall or F1 from raw fields: use the model_a_* / model_b_* measures. Outside the evaluation period these measures return 0 (counts) or null (rates), which is correct, not a bug.
+#(agent) RULES. Model A flags an inspection when risk_category = 'High'. Model B flags it when risk_category = 'High' OR is_elevated_facility_type. The elevated facility-type list was frozen from 2010–2022 data only (see the elevated_type_derivation view) and must not be re-tuned on 2023+ results.
+#(agent) LIMITATIONS to mention when reporting model results: (1) risk and facility_type are the facility's current values, not necessarily its values on the inspection date, so older rows may carry later information (possible feature leakage). (2) Re-inspections are kept in scope; they fail far less often than first visits. (3) 2026 is incomplete (last record 2026-11-10).
 source: inspections is duckdb.table(
   'https://huggingface.co/datasets/yangsuyu/chicago-food-inspections/resolve/main/Food_Inspections_zstd.parquet'
-) extend {
+) include {
+  public:
+    #" Business "doing business as" name, as recorded by the inspector. Not a unique business identifier.
+    dba_name
+    #" Raw facility type as entered (inconsistent capitalization, can be null). Use facility_type_clean for grouping and the models.
+    facility_type
+    #" Date of the inspection visit (2010-01-04 to 2026-11-10).
+    inspection_date
+    #" Reason for the visit, e.g. Canvass, License, Complaint, or a Re-Inspection of one of these.
+    inspection_type
+    #" Inspection outcome: Pass, Pass w/ Conditions, Fail, Out of Business, No Entry, Not Ready, Business Not Located.
+    results
+  internal:
+    // Hidden: identifiers and numbers that would be wrongly summed or averaged,
+    // raw codes that have a cleaned public replacement, location detail,
+    // and the very large free-text violations column.
+    inspection_id
+    aka_name
+    license
+    risk
+    address
+    city
+    state
+    zip
+    violations
+    latitude
+    longitude
+    _location
+} extend {
 
   primary_key: inspection_id
 
-  rename:
-    zip_code is zip
-
   dimension:
-    // Indicates whether an inspection resulted in failure.
+    #" True when results = 'Fail'. Null results are not failures.
     is_failed is results = 'Fail'
 
-    // Indicates whether an inspection has recorded violations.
+    #" True when the inspection has a non-empty violations text.
     is_violation_recorded is violations is not null and violations != ''
 
-    // Calendar year of the inspection.
+    #" Calendar year of inspection_date.
     # label="Inspection Year" number="0"
     inspection_year is date_part!number('year', inspection_date)
 
-    // Simplified risk classification for each facility.
+    #" Facility risk level: High (Risk 1), Medium (Risk 2), Low (Risk 3); 'Other' for 'All' or missing.
     risk_category is
       pick 'High' when risk = 'Risk 1 (High)'
       pick 'Medium' when risk = 'Risk 2 (Medium)'
       pick 'Low' when risk = 'Risk 3 (Low)'
       else 'Other'
 
-    // ZIP code as text: an identifier, so it never gets thousands separators.
+    #" Five-digit ZIP code as text (an identifier, never a number); null when ZIP is missing.
     # label="ZIP Code"
-    zip_code_label is zip_code::string
+    zip_code_label is zip::string
+
+    #" Facility type trimmed and lower-cased so variants match (e.g. 'TAVERN' = 'tavern'); 'unknown' when missing or blank.
+    # label="Facility Type (clean)"
+    facility_type_clean is
+      pick 'unknown' when facility_type is null or trim(facility_type) = ''
+      else lower(trim(facility_type))
+
+    #" True when results is Pass, Pass w/ Conditions or Fail: the only results used to evaluate the models.
+    # label="Evaluable Result"
+    is_evaluable is results is not null and results = 'Pass' | 'Pass w/ Conditions' | 'Fail'
+
+    #" 'Development (2010-2022)' for dates before 2023-01-01, 'Evaluation (2023+)' on or after; 'Unknown date' when missing.
+    # label="Evaluation Period"
+    evaluation_period is
+      pick 'Development (2010-2022)' when inspection_date < @2023-01-01
+      pick 'Evaluation (2023+)' when inspection_date >= @2023-01-01
+      else 'Unknown date'
+
+    #" True when inspection_date is on or after 2023-01-01 (the held-out evaluation period).
+    is_evaluation_period is inspection_date is not null and inspection_date >= @2023-01-01
+
+    #" True when inspection_date is before 2023-01-01 (the development period used to build Model B's facility-type list).
+    is_development_period is inspection_date is not null and inspection_date < @2023-01-01
+
+    #" True for the 8 facility types frozen from 2010–2022 data (≥300 evaluable inspections, failure rate ≥ 2 pts above the 22.46% average): liquor, tavern, wholesale, mobile food dispenser, mobile food preparer, grocery store, daycare combo 1586, bakery.
+    # label="Elevated Facility Type"
+    is_elevated_facility_type is
+      facility_type_clean = 'liquor' | 'tavern' | 'wholesale'
+        | 'mobile food dispenser' | 'mobile food preparer'
+        | 'grocery store' | 'daycare combo 1586' | 'bakery'
+
+    #" Model A (baseline) prediction: true when risk_category = 'High'. 'Other' risk is never flagged.
+    # label="Model A Flag"
+    model_a_flag is risk_category = 'High'
+
+    #" Model B prediction: true when risk_category = 'High' OR is_elevated_facility_type. Every Model A flag is also a Model B flag.
+    # label="Model B Flag"
+    model_b_flag is risk_category = 'High' or is_elevated_facility_type
 
   measure:
-    // Total number of food inspection records.
+    #" Count of all inspection records in the selection, whatever the result.
     # label="Inspections"
     total_inspections is count()
 
-    // Number of inspections that resulted in failure.
+    #" Count of records with results = 'Fail'.
     # label="Failed"
     failed_inspections is total_inspections {
       where: is_failed
     }
 
-    // Share of all inspections that resulted in failure.
+    #" Descriptive rate: failed_inspections / total_inspections over ALL records, including Out of Business and No Entry visits. Not the model base rate; see evaluation_failure_rate.
     # label="Failure Rate" percent
     failure_rate is failed_inspections / total_inspections
 
-    // Number of inspections with recorded violations.
+    #" Count of records whose violations text is non-empty.
     inspections_with_violations is total_inspections {
       where: is_violation_recorded
     }
 
-    // Share of all inspections with recorded violations.
+    #" inspections_with_violations / total_inspections over all records.
     # percent
     violation_rate is inspections_with_violations / total_inspections
 
+    #" Evaluation population size: count of inspections with a Pass, Pass w/ Conditions or Fail result dated 2023-01-01 or later. 0 when the selection has none.
+    # label="Evaluation Inspections"
+    evaluation_count is count() { where: is_evaluable and is_evaluation_period }
+
+    #" Actual positives: evaluation_count rows with results = 'Fail' (TP + FN for either model).
+    # label="Evaluation Fails"
+    evaluation_fail_count is evaluation_count { where: is_failed }
+
+    #" Actual negatives: evaluation_count rows with Pass or Pass w/ Conditions (FP + TN for either model).
+    # label="Evaluation Passes"
+    evaluation_pass_count is evaluation_count { where: not is_failed }
+
+    #" Base rate for the models: evaluation_fail_count / evaluation_count; null when evaluation_count = 0. Differs from failure_rate, which divides by all records.
+    # label="Evaluation Failure Rate" percent
+    evaluation_failure_rate is
+      pick null when evaluation_count = 0
+      else evaluation_fail_count / evaluation_count
+
+    #" Model A predicted positives: evaluation_count rows where model_a_flag is true (TP + FP) — the inspection workload the rule asks for.
+    # label="A: Flagged"
+    model_a_flagged_count is evaluation_count { where: model_a_flag }
+
+    #" Share of the evaluation population Model A flags: model_a_flagged_count / evaluation_count; null when evaluation_count = 0.
+    # label="A: Flagged Rate" percent
+    model_a_flagged_rate is
+      pick null when evaluation_count = 0
+      else model_a_flagged_count / evaluation_count
+
+    #" Model A TP: flagged and actually failed.
+    # label="A: True Positives"
+    model_a_true_positives is evaluation_count { where: model_a_flag and is_failed }
+
+    #" Model A FP: flagged but passed (Pass or Pass w/ Conditions) — inspections spent on facilities that passed.
+    # label="A: False Positives"
+    model_a_false_positives is evaluation_count { where: model_a_flag and not is_failed }
+
+    #" Model A FN: not flagged but failed — failures the rule would miss.
+    # label="A: False Negatives"
+    model_a_false_negatives is evaluation_count { where: not model_a_flag and is_failed }
+
+    #" Model A TN: not flagged and passed.
+    # label="A: True Negatives"
+    model_a_true_negatives is evaluation_count { where: not model_a_flag and not is_failed }
+
+    #" Model A precision = TP / (TP + FP); null when Model A flags nothing in the selection.
+    # label="A: Precision" percent
+    model_a_precision is
+      pick null when model_a_flagged_count = 0
+      else model_a_true_positives / model_a_flagged_count
+
+    #" Model A recall = TP / (TP + FN); null when the selection has no actual fails.
+    # label="A: Recall" percent
+    model_a_recall is
+      pick null when evaluation_fail_count = 0
+      else model_a_true_positives / evaluation_fail_count
+
+    #" Model A F1 = 2·TP / (2·TP + FP + FN), equal to 2PR/(P+R); null when precision or recall is null; 0 when both are defined and TP = 0.
+    # label="A: F1" number="0.000"
+    model_a_f1 is
+      pick null when model_a_flagged_count = 0 or evaluation_fail_count = 0
+      else 2 * model_a_true_positives
+        / (2 * model_a_true_positives + model_a_false_positives + model_a_false_negatives)
+
+    #" Model A precision / evaluation_failure_rate: 1.0 means no better than inspecting at random; null when either part is null.
+    # label="A: Precision Lift" number="0.00"
+    model_a_precision_lift is
+      pick null when model_a_flagged_count = 0 or evaluation_fail_count = 0
+      else model_a_precision / evaluation_failure_rate
+
+    #" Model B predicted positives: evaluation_count rows where model_b_flag is true (TP + FP) — the inspection workload the rule asks for.
+    # label="B: Flagged"
+    model_b_flagged_count is evaluation_count { where: model_b_flag }
+
+    #" Share of the evaluation population Model B flags: model_b_flagged_count / evaluation_count; null when evaluation_count = 0.
+    # label="B: Flagged Rate" percent
+    model_b_flagged_rate is
+      pick null when evaluation_count = 0
+      else model_b_flagged_count / evaluation_count
+
+    #" Model B TP: flagged and actually failed.
+    # label="B: True Positives"
+    model_b_true_positives is evaluation_count { where: model_b_flag and is_failed }
+
+    #" Model B FP: flagged but passed (Pass or Pass w/ Conditions) — inspections spent on facilities that passed.
+    # label="B: False Positives"
+    model_b_false_positives is evaluation_count { where: model_b_flag and not is_failed }
+
+    #" Model B FN: not flagged but failed — failures the rule would miss.
+    # label="B: False Negatives"
+    model_b_false_negatives is evaluation_count { where: not model_b_flag and is_failed }
+
+    #" Model B TN: not flagged and passed.
+    # label="B: True Negatives"
+    model_b_true_negatives is evaluation_count { where: not model_b_flag and not is_failed }
+
+    #" Model B precision = TP / (TP + FP); null when Model B flags nothing in the selection.
+    # label="B: Precision" percent
+    model_b_precision is
+      pick null when model_b_flagged_count = 0
+      else model_b_true_positives / model_b_flagged_count
+
+    #" Model B recall = TP / (TP + FN); null when the selection has no actual fails.
+    # label="B: Recall" percent
+    model_b_recall is
+      pick null when evaluation_fail_count = 0
+      else model_b_true_positives / evaluation_fail_count
+
+    #" Model B F1 = 2·TP / (2·TP + FP + FN), equal to 2PR/(P+R); null when precision or recall is null; 0 when both are defined and TP = 0.
+    # label="B: F1" number="0.000"
+    model_b_f1 is
+      pick null when model_b_flagged_count = 0 or evaluation_fail_count = 0
+      else 2 * model_b_true_positives
+        / (2 * model_b_true_positives + model_b_false_positives + model_b_false_negatives)
+
+    #" Model B precision / evaluation_failure_rate: 1.0 means no better than inspecting at random; null when either part is null.
+    # label="B: Precision Lift" number="0.00"
+    model_b_precision_lift is
+      pick null when model_b_flagged_count = 0 or evaluation_fail_count = 0
+      else model_b_precision / evaluation_failure_rate
+
+    #" Extra inspections Model B asks for beyond Model A: model_b_flagged_count − model_a_flagged_count (never negative, since B includes A).
+    # label="B − A: Extra Inspections"
+    model_b_extra_flagged is model_b_flagged_count - model_a_flagged_count
+
+    #" Extra failures Model B catches beyond Model A: model_b_true_positives − model_a_true_positives.
+    # label="B − A: Extra Fails Caught"
+    model_b_extra_true_positives is model_b_true_positives - model_a_true_positives
+
   view:
-    // Compares failure rates between restaurants and grocery stores.
+    #" Failure rate (all records) for Restaurant vs Grocery Store.
     # bar_chart
     by_facility_type is {
       where: facility_type = 'Restaurant' | 'Grocery Store'
@@ -66,7 +263,7 @@ source: inspections is duckdb.table(
       order_by: failure_rate desc
     }
 
-    // Shows annual trends in food inspection failure rates.
+    #" Failure rate (all records) by inspection year; 2026 is incomplete.
     # line_chart
     by_year is {
       group_by: inspection_year
@@ -75,7 +272,7 @@ source: inspections is duckdb.table(
       limit: 30
     }
 
-    // Compares inspection failure rates across risk categories.
+    #" Failure rate (all records) by risk_category.
     # bar_chart
     by_risk is {
       group_by: risk_category
@@ -83,7 +280,7 @@ source: inspections is duckdb.table(
       order_by: failure_rate desc
     }
 
-    // Shows the percentage of inspections with recorded violations by inspection result.
+    #" Share of records with recorded violations, by inspection result.
     # bar_chart
     by_result is {
       group_by: results
@@ -91,17 +288,16 @@ source: inspections is duckdb.table(
       order_by: violation_rate desc
     }
 
-    // Identifies the ten ZIP codes with the highest number of failed inspections.
+    #" Ten ZIP codes with the most failed inspections.
     # bar_chart
     by_zip is {
-      group_by: zip_code
+      group_by: zip_code is zip
       aggregate: failed_inspections
       order_by: failed_inspections desc
       limit: 10
     }
 
-    // Ten facility types with the highest failure rates, among types with at
-    // least 100 inspections in the current selection.
+    #" Ten facility types with the highest failure rate (all records), among types with ≥100 inspections in the selection.
     # bar_chart { x=facility_type y=failure_rate size.height=320 }
     top_facility_types_by_failure_rate is {
       where: facility_type is not null
@@ -116,11 +312,10 @@ source: inspections is duckdb.table(
       limit: 10
     }
 
-    // Ten ZIP codes with the highest failure rates, among ZIP codes with at
-    // least 100 inspections in the current selection.
+    #" Ten ZIP codes with the highest failure rate (all records), among ZIPs with ≥100 inspections in the selection.
     # bar_chart { x=zip_code_label y=failure_rate size.height=260 }
     top_zips_by_failure_rate is {
-      where: zip_code is not null
+      where: zip is not null
       group_by: zip_code_label
       aggregate:
         failure_rate
@@ -131,7 +326,7 @@ source: inspections is duckdb.table(
       limit: 10
     }
 
-    // Combines annual trends and risk profiles for each facility type.
+    #" Restaurant and Grocery Store totals with nested yearly and risk-level failure rates.
     facility_profile is {
       where: facility_type = 'Restaurant' | 'Grocery Store'
       group_by: facility_type
@@ -143,5 +338,110 @@ source: inspections is duckdb.table(
         by_year
         by_risk
       order_by: total_inspections desc
+    }
+
+    #" Headline held-out (2023+) comparison of Model A vs Model B: workload, precision, recall, F1, lift, and B's extra cost and catch.
+    model_comparison is {
+      aggregate:
+        evaluation_count
+        evaluation_fail_count
+        evaluation_failure_rate
+        model_a_flagged_count
+        model_a_flagged_rate
+        model_a_precision
+        model_a_recall
+        model_a_f1
+        model_a_precision_lift
+        model_b_flagged_count
+        model_b_flagged_rate
+        model_b_precision
+        model_b_recall
+        model_b_f1
+        model_b_precision_lift
+        model_b_extra_flagged
+        model_b_extra_true_positives
+    }
+
+    #" Held-out (2023+) confusion matrix counts (TP, FP, FN, TN) for both models.
+    confusion_matrix is {
+      aggregate:
+        evaluation_count
+        evaluation_fail_count
+        model_a_true_positives
+        model_a_false_positives
+        model_a_false_negatives
+        model_a_true_negatives
+        model_b_true_positives
+        model_b_false_positives
+        model_b_false_negatives
+        model_b_true_negatives
+    }
+
+    #" Held-out (2023+) performance of both models per cleaned facility type, for types with ≥100 evaluation inspections.
+    performance_by_facility_type is {
+      where: is_evaluable and is_evaluation_period
+      group_by: facility_type_clean, is_elevated_facility_type
+      aggregate:
+        evaluation_count
+        evaluation_failure_rate
+        model_a_flagged_rate
+        model_a_precision
+        model_a_recall
+        model_a_f1
+        model_b_flagged_rate
+        model_b_precision
+        model_b_recall
+        model_b_f1
+      having: evaluation_count >= 100
+      order_by: evaluation_count desc
+      limit: 20
+    }
+
+    #" Held-out performance of both models by year (2023, 2024, 2025, partial 2026) to check stability.
+    performance_by_year is {
+      where: is_evaluable and is_evaluation_period
+      group_by: inspection_year
+      aggregate:
+        evaluation_count
+        evaluation_failure_rate
+        model_a_precision
+        model_a_recall
+        model_a_f1
+        model_b_precision
+        model_b_recall
+        model_b_f1
+      order_by: inspection_year
+    }
+
+    #" Audit trail for Model B: development-period (2010–2022) failure rate per facility type with ≥300 evaluable inspections, and whether it qualified for the elevated list.
+    elevated_type_derivation is {
+      where: is_evaluable and is_development_period
+      group_by: facility_type_clean
+      // The population filter is repeated inside each aggregate on purpose.
+      // When this view is nested, Malloy applies the view-level where only to
+      // the grouped rows, not to the all() total, which then averaged every
+      // record (19.2% instead of 22.46%). Filtering inside the aggregates keeps
+      // the development-period average correct both standalone and nested.
+      aggregate:
+        dev_count is count() { where: is_evaluable and is_development_period }
+        dev_failure_rate is
+          count() { where: is_failed and is_evaluable and is_development_period }
+          / count() { where: is_evaluable and is_development_period }
+        dev_average_failure_rate is all(
+          count() { where: is_failed and is_evaluable and is_development_period }
+          / count() { where: is_evaluable and is_development_period }
+        )
+    } -> {
+      where: dev_count >= 300
+      select:
+        facility_type_clean
+        dev_count
+        # percent
+        dev_failure_rate
+        # percent
+        dev_average_failure_rate
+        qualifies is facility_type_clean != 'unknown'
+          and dev_failure_rate >= dev_average_failure_rate + 0.02
+      order_by: dev_failure_rate desc
     }
 }

@@ -38,7 +38,7 @@ query: facility_suggest is inspections -> {
 
 query: zip_suggest is inspections -> {
   where:
-    zip_code is not null,
+    zip_code_label is not null,
     risk_category ~ $RISK_LEVEL,
     facility_type ~ $FACILITY_TYPE,
     inspection_date ~ $INSPECTION_DATE

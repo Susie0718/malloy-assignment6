@@ -1,0 +1,5 @@
+node_modules/
+.DS_Store
+# Assignment 5 leftovers, not part of the Assignment 6 submission
+*.zip
+Screenshot_*.png

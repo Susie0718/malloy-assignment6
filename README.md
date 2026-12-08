@@ -1,32 +1,41 @@
-# Chicago Food Safety Inspection Dashboard
+# Chicago Food Inspections: Inspection-Prioritization Rules (Assignment 6)
 
-## Dataset
+**Decision supported:** which facilities Chicago food safety inspectors should prioritize. The dashboards compare a baseline risk rule (Model A) with a multi-factor rule (Model B) on held-out inspections from 2023 onward, using precision, recall, F1, workload and precision lift against random selection.
 
-I used the Chicago Food Inspections dataset from the City of Chicago's Data Portal.
+- **Live site:** https://susie0718.github.io/malloy-assignment6/
+- **Final reflection:** [reflection/final_reflection.md](reflection/final_reflection.md)
 
-Source: https://data.cityofchicago.org/d/4ijn-s7e5
+## Dashboards
 
-Each row represents one food safety inspection, not one individual business. The dataset contains 318,244 inspection records.
+| Dashboard | What it shows |
+|---|---|
+| [Model A vs Model B: Inspection Rule Comparison](https://susie0718.github.io/malloy-assignment6/model_comparison.html) | Headline comparison: workload, precision, recall, F1, lift and key findings |
+| [Model A vs Model B: Workload Trade-off](https://susie0718.github.io/malloy-assignment6/model_tradeoff.html) | What each rule's flags turn into, and workload against failures caught |
+| [Workload vs. Failures Caught (React + useQuery)](https://susie0718.github.io/malloy-assignment6/tradeoff_react.html) | **Preferred version** of the key chart, with key findings and plain-English definitions |
+| [Workload vs. Failures Caught (Vega-Lite)](https://susie0718.github.io/malloy-assignment6/tradeoff_vega.html) | Same chart and query, kept for comparison |
+| [Workload vs. Failures Caught (Plotly)](https://susie0718.github.io/malloy-assignment6/tradeoff_plotly.html) | Same chart and query, kept for comparison |
+| [Chicago Food Safety Inspection Dashboard](https://susie0718.github.io/malloy-assignment6/overview.html) | The original Assignment 5 overview, unchanged |
 
-## Data Option
+## Write-ups and evidence
 
-I chose Option B because I had already uploaded my compressed Parquet file to Hugging Face in a previous assignment. Using a public URL allows the dashboard to access the data directly without including a large data file in my project folder.
+- [Final reflection](reflection/final_reflection.md)
+- [Visualization comparison: Vega-Lite vs. React vs. Plotly](reflection/step5_comparison.md), with screenshots in [reflection/img/](reflection/img/)
+- [Before-and-after AI test](reflection/evidence/before_after_comparison.md), with the step-by-step run records [before_run.json](reflection/evidence/before_run.json) and [after_run.json](reflection/evidence/after_run.json)
 
-## Dashboard Menus
+## Data
 
-- **Risk Level:** How do inspection results differ across risk levels?
-- **Facility Type:** Which types of food establishments have higher failure rates?
-- **Inspection Date:** How have inspection results changed over time?
-- **ZIP Code:** How do food safety inspection results vary by location?
+City of Chicago Food Inspections ([data portal](https://data.cityofchicago.org/d/4ijn-s7e5)): 318,244 inspection records from 2010 to 2026-11-10, read as a compressed Parquet file from [Hugging Face](https://huggingface.co/datasets/yangsuyu/chicago-food-inspections). Each row is one inspection visit, not one business.
 
-All four menus allow users to filter the dashboard and explore the data.
+## Project files
 
-The Risk Level, Facility Type, and ZIP Code menus use suggest queries. The Inspection Date menu uses Malloyyo's built-in date picker, which does not support suggest queries.
+| File | Purpose |
+|---|---|
+| `food_inspections.malloy` | Improved semantic model: evaluation population, both rules, confusion-matrix, precision, recall, F1 and lift measures |
+| `model_before.malloy` | The Assignment 5 model, kept unchanged as the "before" baseline |
+| `index.malloy`, `givens.malloy` | Published model entry point and the date / ZIP filters |
+| `dashboards/` | Dashboard sources (`.malloy` queries, `.jsx` components) |
+| `docs/` | Built static site served by GitHub Pages (`malloyyo dashboard bundle`) |
 
-## What the AI Got Wrong
+The Plotly version needs `plotly.js-dist-min` (`npm install`); `node_modules/` is not committed.
 
-The AI initially thought that avoiding the violations text column would reduce the amount of data downloaded by the browser. However, during browser testing, it found that Malloyyo still downloaded the entire 49 MB Parquet file. This explained why the dashboard took longer to load the first time. I learned that reducing the number of columns used in a query does not necessarily reduce the initial download size.
-
-## Live Dashboard
-
-https://susie0718.github.io/malloy-assignment5/overview.html
+Implementation, debugging and validation were done with help from Claude Code.

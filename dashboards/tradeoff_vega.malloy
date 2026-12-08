@@ -1,0 +1,11 @@
+##! experimental.givens
+import "tradeoff_common.malloy"
+import "../givens.malloy"
+
+// Step 5 comparison: the "Workload vs. failures caught" chart drawn with Vega-Lite.
+// The query, filters and defaults are identical in tradeoff_vega,
+// tradeoff_react and tradeoff_plotly; only the .jsx presentation differs.
+
+#" Workload vs. failures caught for Model A and Model B (Vega-Lite version), on evaluable inspections dated 2023-01-01 or later.
+# artifact { title="Workload vs. Failures Caught (Vega-Lite)" }
+query: tradeoff_points is tradeoff_eval -> tradeoff_points

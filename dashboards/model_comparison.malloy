@@ -1,0 +1,396 @@
+##! experimental.givens
+import "model_eval_common.malloy"
+import "../givens.malloy"
+
+// Model A vs Model B comparison dashboard for inspection managers. Built-in
+// Malloy charts and tables only (tag-only dashboard). The workload trade-off
+// charts the built-in tags cannot draw are on the companion page,
+// model_tradeoff.
+//
+// Each tile below runs as its OWN query, so filtering is per tile:
+//  - every evaluation tile applies Inspection Date and ZIP Code;
+//  - the audit and notes tiles apply NO filter. The audit runs
+//    elevated_type_derivation at the top level, where its all() average is
+//    correct. (Nested inside another query, that view's average escapes its
+//    own where: and is computed over every record.)
+//
+// Risk Level and Facility Type filters are left out on purpose: Model A is
+// defined by risk level and Model B by facility type, so filtering on either
+// makes a rule flag everything or nothing.
+//
+// Colors: the built-in charts color series in y=[...] order, so Model A is
+// always listed first (blue) and Model B second (teal). model_tradeoff.jsx
+// uses the same two colors.
+
+##" Which inspection rule should Chicago use? Model A flags High-risk facilities. Model B flags High-risk facilities or one of 8 facility types that failed more often in 2010–2022. Both are tested on Pass / Pass w/ Conditions / Fail inspections from 2023 onward. For workload trade-off charts, see the "Model A vs Model B: Workload Trade-off" page.
+## artifact { title="Model A vs Model B: Inspection Rule Comparison" tiles=["comparison -> key_findings", "comparison -> scorecard", "comparison -> precision_comparison", "comparison -> recall_comparison", "comparison -> f1_comparison", "comparison -> workload_comparison", "comparison -> precision_by_year", "comparison -> recall_by_year", "comparison -> f1_by_year", "comparison -> workload_by_year", "comparison -> workload_by_facility_type", "comparison -> facility_type_detail", "comparison -> model_b_list_audit", "comparison -> notes"] dashboard_columns=6 }
+
+source: comparison is model_eval extend {
+  // ------------------------------------------------------- key findings
+  // Sentences built from the measures for the current filters; no result is
+  // written into the text. The bottom line describes precision lift against
+  // the random baseline as measured; it applies no cut-off or threshold.
+  # colspan=6
+  # label="Key findings for the current filters"
+  view: key_findings is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE
+    aggregate:
+      evaluation_count
+      evaluation_fail_count
+      evaluation_failure_rate
+      model_a_flagged_rate
+      model_b_flagged_rate
+      model_a_precision
+      model_b_precision
+      model_a_recall
+      model_b_recall
+      model_a_f1
+      model_b_f1
+      model_a_precision_lift
+      model_b_precision_lift
+      model_b_extra_flagged
+      model_b_extra_true_positives
+      extra_inspection_hit_rate
+      flag_everyone_f1
+      random_f1_at_a_workload
+      random_f1_at_b_workload
+  } -> {
+    extend: {
+      dimension:
+        no_data is evaluation_count = 0
+        t_extra is format!string('{:,}', model_b_extra_flagged)
+        t_extra_tp is format!string('{:,}', model_b_extra_true_positives)
+        t_a_flag is coalesce(format!string('{:.1f}%', model_a_flagged_rate * 100), 'n/a')
+        t_b_flag is coalesce(format!string('{:.1f}%', model_b_flagged_rate * 100), 'n/a')
+        t_flag_pp is coalesce(format!string('{:+.1f} pp', (model_b_flagged_rate - model_a_flagged_rate) * 100), 'n/a')
+        t_a_rec is coalesce(format!string('{:.1f}%', model_a_recall * 100), 'n/a')
+        t_b_rec is coalesce(format!string('{:.1f}%', model_b_recall * 100), 'n/a')
+        t_rec_pp is coalesce(format!string('{:+.1f} pp', (model_b_recall - model_a_recall) * 100), 'n/a')
+        t_hit is coalesce(format!string('{:.1f}%', extra_inspection_hit_rate * 100), 'n/a')
+        t_a_prec is coalesce(format!string('{:.1f}%', model_a_precision * 100), 'n/a')
+        t_b_prec is coalesce(format!string('{:.1f}%', model_b_precision * 100), 'n/a')
+        t_prec_pp is coalesce(format!string('{:+.1f} pp', (model_b_precision - model_a_precision) * 100), 'n/a')
+        t_base is coalesce(format!string('{:.1f}%', evaluation_failure_rate * 100), 'n/a')
+        t_a_lift is coalesce(format!string('{:.2f}', model_a_precision_lift), 'n/a')
+        t_b_lift is coalesce(format!string('{:.2f}', model_b_precision_lift), 'n/a')
+        t_a_gap is coalesce(format!string('{:+.1f} pp', (model_a_precision - evaluation_failure_rate) * 100), 'n/a')
+        t_b_gap is coalesce(format!string('{:+.1f} pp', (model_b_precision - evaluation_failure_rate) * 100), 'n/a')
+        t_a_f1 is coalesce(format!string('{:.3f}', model_a_f1), 'n/a')
+        t_b_f1 is coalesce(format!string('{:.3f}', model_b_f1), 'n/a')
+        t_rand_a is coalesce(format!string('{:.3f}', random_f1_at_a_workload), 'n/a')
+        t_rand_b is coalesce(format!string('{:.3f}', random_f1_at_b_workload), 'n/a')
+        t_all is coalesce(format!string('{:.3f}', flag_everyone_f1), 'n/a')
+    }
+    group_by:
+      # label="Workload"
+      workload_finding is
+        pick 'No evaluation inspections match these filters. Evaluation data starts on 2023-01-01.' when no_data
+        else concat('B flags ', t_extra, ' more inspections than A: ', t_a_flag, ' → ', t_b_flag, ' of all inspections (', t_flag_pp, ').')
+      # label="Failures caught (recall)"
+      recall_finding is
+        pick '—' when no_data
+        else concat('B catches ', t_extra_tp, ' more failures: ', t_a_rec, ' → ', t_b_rec, ' (', t_rec_pp, '). ', t_hit, " of B's extra inspections found a failure.")
+      # label="Precision"
+      precision_finding is
+        pick '—' when no_data
+        else concat('A ', t_a_prec, ', B ', t_b_prec, ' (', t_prec_pp, '). Picking at random: ', t_base, '.')
+      # label="F1 (balance)"
+      f1_finding is
+        pick '—' when no_data
+        else concat('A ', t_a_f1, ', B ', t_b_f1, '. Random at the same workload: ', t_rand_a, ' (A), ', t_rand_b, ' (B). Flagging everyone: ', t_all, '.')
+      # label="Bottom line: precision lift vs random"
+      bottom_line is
+        pick '—' when no_data
+        pick 'Not enough data: no failures, or a rule flags nothing, in this selection.'
+          when model_a_precision_lift is null or model_b_precision_lift is null
+        else concat('Lift: A ', t_a_lift, ', B ', t_b_lift, ' (1.00 = random picking). Precision minus the random rate (', t_base, '): A ', t_a_gap, ', B ', t_b_gap, '.')
+  }
+
+  // ---------------------------------------------------------------- KPIs
+  // 12 tiles. Row 1: workload and what it buys. Row 2: A and B side by side
+  // for precision, recall and F1.
+  # colspan=1
+  view: scorecard is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE
+    aggregate:
+      # label="Inspections"
+      evaluation_count
+      # label="Failure rate"
+      evaluation_failure_rate
+      # label="A: % flagged"
+      model_a_flagged_rate
+      # label="B: % flagged"
+      model_b_flagged_rate
+      # label="B: extra visits"
+      model_b_extra_flagged
+      # label="B: extra fails"
+      model_b_extra_true_positives
+
+      # label="A: Precision"
+      model_a_precision
+      # label="B: Precision"
+      model_b_precision
+      # label="A: Recall"
+      model_a_recall
+      # label="B: Recall"
+      model_b_recall
+      # label="A: F1"
+      model_a_f1
+      # label="B: F1"
+      model_b_f1
+  }
+
+  // ------------------------------------------- A vs B, side by side
+  // A constant x category; the measures in y=[...] become side-by-side bars.
+  // A first (blue), B second (teal), baselines after.
+  # break
+  # colspan=3
+  # label="Precision vs random picking"
+  # bar_chart { x=selection y=['model_a_precision', 'model_b_precision', 'evaluation_failure_rate'] size.width=600 size.height=250 }
+  view: precision_comparison is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE
+    # label="Selection"
+    group_by: selection is 'Filtered inspections'
+    aggregate:
+      # label="Model A"
+      model_a_precision
+      # label="Model B"
+      model_b_precision
+      # label="Random"
+      evaluation_failure_rate
+  }
+
+  # colspan=3
+  # label="Recall: share of failures caught"
+  # bar_chart { x=selection y=['model_a_recall', 'model_b_recall'] size.width=600 size.height=250 }
+  view: recall_comparison is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE
+    # label="Selection"
+    group_by: selection is 'Filtered inspections'
+    aggregate:
+      # label="Model A"
+      model_a_recall
+      # label="Model B"
+      model_b_recall
+  }
+
+  # colspan=3
+  # label="F1 vs baselines"
+  # bar_chart { x=selection y=['model_a_f1', 'model_b_f1', 'random_f1_at_a_workload', 'random_f1_at_b_workload', 'flag_everyone_f1'] size.width=600 size.height=250 }
+  view: f1_comparison is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE
+    # label="Selection"
+    group_by: selection is 'Filtered inspections'
+    aggregate:
+      # label="Model A"
+      model_a_f1
+      # label="Model B"
+      model_b_f1
+      # label="Random @A"
+      random_f1_at_a_workload
+      # label="Random @B"
+      random_f1_at_b_workload
+      # label="Flag all"
+      flag_everyone_f1
+  }
+
+  # colspan=3
+  # label="Workload: share of inspections flagged"
+  # bar_chart { x=selection y=['model_a_flagged_rate', 'model_b_flagged_rate'] size.width=600 size.height=250 }
+  view: workload_comparison is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE
+    # label="Selection"
+    group_by: selection is 'Filtered inspections'
+    aggregate:
+      # label="Model A"
+      model_a_flagged_rate
+      # label="Model B"
+      model_b_flagged_rate
+  }
+
+  // ------------------------------------------------ stability by year
+  # colspan=3
+  # label="Precision by year (2026 partial)"
+  # line_chart { x=inspection_year y=['model_a_precision', 'model_b_precision', 'evaluation_failure_rate'] size.width=600 size.height=240 }
+  view: precision_by_year is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE,
+      is_evaluation_period
+    # label="Year"
+    group_by: inspection_year
+    aggregate:
+      # label="Model A"
+      model_a_precision
+      # label="Model B"
+      model_b_precision
+      # label="Random"
+      evaluation_failure_rate
+    order_by: inspection_year
+  }
+
+  # colspan=3
+  # label="Recall by year (2026 partial)"
+  # line_chart { x=inspection_year y=['model_a_recall', 'model_b_recall'] size.width=600 size.height=240 }
+  view: recall_by_year is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE,
+      is_evaluation_period
+    # label="Year"
+    group_by: inspection_year
+    aggregate:
+      # label="Model A"
+      model_a_recall
+      # label="Model B"
+      model_b_recall
+    order_by: inspection_year
+  }
+
+  # colspan=3
+  # label="F1 by year (2026 partial)"
+  # line_chart { x=inspection_year y=['model_a_f1', 'model_b_f1'] size.width=600 size.height=240 }
+  view: f1_by_year is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE,
+      is_evaluation_period
+    # label="Year"
+    group_by: inspection_year
+    aggregate:
+      # label="Model A"
+      model_a_f1
+      # label="Model B"
+      model_b_f1
+    order_by: inspection_year
+  }
+
+  # colspan=3
+  # label="Share flagged by year (2026 partial)"
+  # line_chart { x=inspection_year y=['model_a_flagged_rate', 'model_b_flagged_rate'] size.width=600 size.height=240 }
+  view: workload_by_year is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE,
+      is_evaluation_period
+    # label="Year"
+    group_by: inspection_year
+    aggregate:
+      # label="Model A"
+      model_a_flagged_rate
+      # label="Model B"
+      model_b_flagged_rate
+    order_by: inspection_year
+  }
+
+  // ------------------------------------------------ by facility type
+  // Vertical bars: the built-in bar_chart tag has no horizontal option.
+  # colspan=6
+  # label="Share flagged by facility type (12 largest types)"
+  # bar_chart { x=facility_type_clean y=['model_a_flagged_rate', 'model_b_flagged_rate'] size.width=1240 size.height=340 }
+  view: workload_by_facility_type is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE,
+      is_evaluable and is_evaluation_period
+    # label="Facility type"
+    group_by: facility_type_clean
+    aggregate:
+      # label="Model A"
+      model_a_flagged_rate
+      # label="Model B"
+      model_b_flagged_rate
+      # label="Inspections"
+      evaluation_count
+    order_by: evaluation_count desc
+    limit: 12
+  }
+
+  # colspan=6
+  # label="Performance by facility type (100+ inspections)"
+  // Same population and measures as the model's performance_by_facility_type
+  // view, with readable headers. F1 is left out so every column fits.
+  view: facility_type_detail is {
+    where:
+      is_evaluable and is_evaluation_period,
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE
+    group_by:
+      # label="Facility type"
+      facility_type_clean
+      # label="On B's list?"
+      on_b_list is pick 'Yes' when is_elevated_facility_type else 'No'
+    aggregate:
+      # label="Inspections"
+      evaluation_count
+      # label="Failure rate"
+      evaluation_failure_rate
+      # label="A: % flagged"
+      model_a_flagged_rate
+      # label="B: % flagged"
+      model_b_flagged_rate
+      # label="A: Precision"
+      model_a_precision
+      # label="B: Precision"
+      model_b_precision
+      # label="A: Recall"
+      model_a_recall
+      # label="B: Recall"
+      model_b_recall
+      # label="B − A: Recall (pp)" number="+0.0;-0.0;0.0"
+      recall_change_pp
+    having: evaluation_count >= 100
+    order_by: evaluation_count desc
+    limit: 20
+  }
+
+  // ------------------------------------------------------------ audit
+  // Not filtered: the list was fixed from 2010–2022 data. The derivation
+  // view runs first (top level), then a final stage gives readable labels.
+  # colspan=6
+  # label="How Model B's list was chosen (2010–2022 data; not filtered)"
+  view: model_b_list_audit is elevated_type_derivation -> {
+    select:
+      # label="Facility type"
+      facility_type_clean
+      # label="Inspections, 2010–2022"
+      dev_count
+      # label="Failure rate, 2010–2022" percent
+      dev_failure_rate
+      # label="Average, all types" percent
+      dev_average_failure_rate
+      # label="Cut-off (average + 2 pp)" percent
+      cutoff is dev_average_failure_rate + 0.02
+      # label="On Model B's list?"
+      on_model_b_list is pick 'Yes' when qualifies else 'No'
+    order_by: dev_failure_rate desc
+  }
+
+  // ------------------------------------------------------------ notes
+  # colspan=6
+  # label="Notes and limitations"
+  view: notes is {
+    # label="Note"
+    group_by: note is
+      pick '1. Filters (Inspection Date, ZIP Code) apply to every tile except the audit table. Dates before 2023 have no evaluation data and show as empty.'
+        when risk_category = 'High'
+      pick '2. Lift = precision ÷ the actual failure rate; 1.00 means no better than picking inspections at random. Differences between rates are in percentage points (pp).'
+        when risk_category = 'Medium'
+      pick "3. Risk level and facility type are each facility's current values, which may differ from the inspection date (possible leakage). Re-inspections are included; they fail less often than first visits."
+        when risk_category = 'Low'
+      else "4. 2026 is incomplete (last record 2026-11-10). In the audit table, the 'unknown' facility type is never added to Model B's list."
+    order_by: note
+  }
+}

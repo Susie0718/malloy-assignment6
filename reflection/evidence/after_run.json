@@ -1,0 +1,82 @@
+{
+  "label": "AFTER: improved semantic model (index.malloy -> food_inspections.malloy), project session",
+  "model": "claude-opus-5-5",
+  "prompt": "What percentage of evaluable food inspections failed from 2023 onward? Please show the exact Malloy query you ran. Do not modify any files.",
+  "steps": [
+    {
+      "type": "tool_call",
+      "tool": "ToolSearch",
+      "input": {
+        "query": "select:mcp__malloyyo_author__compile_file,mcp__malloyyo_author__query,mcp__malloyyo_author__compile"
+      }
+    },
+    {
+      "type": "tool_result",
+      "tool": "ToolSearch",
+      "result": {
+        "note": "Tool-schema loading step; output omitted."
+      }
+    },
+    {
+      "type": "tool_result",
+      "tool": "ToolSearch",
+      "result": {
+        "note": "Tool-schema loading step; output omitted."
+      }
+    },
+    {
+      "type": "tool_call",
+      "tool": "mcp__malloyyo_author__compile_file",
+      "input": {
+        "path": "index.malloy"
+      }
+    },
+    {
+      "type": "tool_result",
+      "tool": "mcp__malloyyo_author__compile_file",
+      "result": {
+        "ok": true,
+        "note": "Full compiled-model dump omitted; summary only.",
+        "sources": {
+          "inspections": {
+            "dimensions": 30,
+            "measures": 31,
+            "views": 13
+          }
+        },
+        "problems": []
+      }
+    },
+    {
+      "type": "tool_call",
+      "tool": "mcp__malloyyo_author__query",
+      "input": {
+        "model_ref": "index.malloy",
+        "malloy": "run: inspections -> {\n  aggregate:\n    evaluation_count\n    evaluation_fail_count\n    evaluation_pass_count\n    evaluation_failure_rate\n}",
+        "question": "What percentage of evaluable food inspections failed from 2023 onward?"
+      }
+    },
+    {
+      "type": "tool_result",
+      "tool": "mcp__malloyyo_author__query",
+      "result": {
+        "ok": true,
+        "sql": "SELECT \n   COUNT(CASE WHEN (base.\"results\" IS NOT NULL and (base.\"results\" IN ('Pass','Pass w/ Conditions','Fail'))) and (base.\"inspection_date\" IS NOT NULL and (base.\"inspection_date\">=DATE '2023-01-01')) THEN 1 END) as \"evaluation_count\",\n   (COUNT(CASE WHEN ((base.\"results\"='Fail'))\n  AND ((base.\"results\" IS NOT NULL and (base.\"results\" IN ('Pass','Pass w/ Conditions','Fail'))) and (base.\"inspection_date\" IS NOT NULL and (base.\"inspection_date\">=DATE '2023-01-01'))) THEN 1 END)) as \"evaluation_fail_count\",\n   (COUNT(CASE WHEN (COALESCE(NOT (base.\"results\"='Fail'),TRUE))\n  AND ((base.\"results\" IS NOT NULL and (base.\"results\" IN ('Pass','Pass w/ Conditions','Fail'))) and (base.\"inspection_date\" IS NOT NULL and (base.\"inspection_date\">=DATE '2023-01-01'))) THEN 1 END)) as \"evaluation_pass_count\",\n   CASE WHEN ((COUNT(CASE WHEN (base.\"results\" IS NOT NULL and (base.\"results\" IN ('Pass','Pass w/ Conditions','Fail'))) and (base.\"inspection_date\" IS NOT NULL and (base.\"inspection_date\">=DATE '2023-01-01')) THEN 1 END))=0) THEN NULL ELSE (((COUNT(CASE WHEN ((base.\"results\"='Fail'))\n  AND ((base.\"results\" IS NOT NULL and (base.\"results\" IN ('Pass','Pass w/ Conditions','Fail'))) and (base.\"inspection_date\" IS NOT NULL and (base.\"inspection_date\">=DATE '2023-01-01'))) THEN 1 END)))*1.0/(COUNT(CASE WHEN (base.\"results\" IS NOT NULL and (base.\"results\" IN ('Pass','Pass w/ Conditions','Fail'))) and (base.\"inspection_date\" IS NOT NULL and (base.\"inspection_date\">=DATE '2023-01-01')) THEN 1 END))) END as \"evaluation_failure_rate\"\nFROM 'https://huggingface.co/datasets/yangsuyu/chicago-food-inspections/resolve/main/Food_Inspections_zstd.parquet' as base",
+        "rows": [
+          {
+            "evaluation_count": 59252,
+            "evaluation_fail_count": 13206,
+            "evaluation_pass_count": 46046,
+            "evaluation_failure_rate": 0.2228785526226963
+          }
+        ],
+        "row_count": 1,
+        "problems": []
+      }
+    },
+    {
+      "type": "ai_text",
+      "text": "**22.29%** of evaluable food inspections from 2023 onward failed: 13,206 of 59,252.\n\nThis is the query I ran against `index.malloy`:\n\n```malloy\nrun: inspections -> {\n  aggregate:\n    evaluation_count\n    evaluation_fail_count\n    evaluation_pass_count\n    evaluation_failure_rate\n}\n```\n\n| Evaluation Inspections | Evaluation Fails | Evaluation Passes | Evaluation Failure Rate |\n|---|---|---|---|\n| 59,252 | 13,206 | 46,046 | 22.29% (0.22288) |\n\n- **No extra filters needed:** the `evaluation_*` measures already count only results of Pass, Pass w/ Conditions or Fail, dated 2023-01-01 or later.\n- **Totals check out:** 13,206 failures plus 46,046 passes equals 59,252.\n- **This is a different number from `failure_rate`:** that measure divides by all records, including Out of Business, No Entry and Not Ready visits. Because of that, it isn't the right base rate for this question.\n- **2026 is a partial year:** the last record is dated 2026-11-10.\n\nI didn't change any files."
+    }
+  ]
+}

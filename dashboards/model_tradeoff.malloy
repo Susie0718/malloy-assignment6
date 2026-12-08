@@ -1,0 +1,48 @@
+##! experimental.givens
+import "model_eval_common.malloy"
+import "../givens.malloy"
+
+// Companion to model_comparison: the three trade-off charts the built-in chart
+// tags cannot draw (A and B as side-by-side points/bars from one-row
+// measures, a scatter with a random-flagging reference line, and the A/B
+// outcome breakdown). Layout and Vega-Lite specs live in model_tradeoff.jsx.
+//
+// One flat row of existing measures plus the shared baselines, with the same
+// filters as model_comparison (Inspection Date and ZIP Code only).
+
+#" Model A vs Model B: inspection workload vs. failures caught, on evaluable inspections dated 2023-01-01 or later.
+# artifact { title="Model A vs Model B: Workload Trade-off" }
+query: ab_metrics is model_eval -> {
+  where:
+    inspection_date ~ $INSPECTION_DATE,
+    zip_code_label ~ $ZIP_CODE
+  aggregate:
+    evaluation_count
+    evaluation_fail_count
+    evaluation_failure_rate
+    model_a_flagged_count
+    model_a_flagged_rate
+    model_a_precision
+    model_a_recall
+    model_a_f1
+    model_a_precision_lift
+    model_a_true_positives
+    model_a_false_positives
+    model_a_false_negatives
+    model_a_true_negatives
+    model_b_flagged_count
+    model_b_flagged_rate
+    model_b_precision
+    model_b_recall
+    model_b_f1
+    model_b_precision_lift
+    model_b_true_positives
+    model_b_false_positives
+    model_b_false_negatives
+    model_b_true_negatives
+    model_b_extra_flagged
+    model_b_extra_true_positives
+    random_f1_at_a_workload
+    random_f1_at_b_workload
+    flag_everyone_f1
+}

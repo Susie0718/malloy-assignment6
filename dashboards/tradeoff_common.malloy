@@ -1,0 +1,140 @@
+##! experimental.givens
+// Shared include for the three Step 5 versions of the "Workload vs. failures
+// caught" chart (tradeoff_vega, tradeoff_react, tradeoff_plotly). It has no
+// `# artifact` tag, so dashboard discovery skips it.
+//
+// Every version runs exactly this view, with the same two filters (Inspection
+// Date, ZIP Code) and the same defaults, so the three charts can only differ in
+// presentation. Every number a tooltip shows is computed here, in Malloy; the
+// components only map columns (model_a_* / model_b_*) to the two points.
+import "model_eval_common.malloy"
+import "../givens.malloy"
+
+source: tradeoff_eval is model_eval extend {
+  #" One wide row: per-model workload, recall, precision and gaps from the random benchmark, for the current filters.
+  view: tradeoff_points is {
+    where:
+      inspection_date ~ $INSPECTION_DATE,
+      zip_code_label ~ $ZIP_CODE
+    aggregate:
+      evaluation_count
+      evaluation_fail_count
+      evaluation_failure_rate
+      model_a_flagged_count
+      model_a_flagged_rate
+      model_a_true_positives
+      model_a_recall
+      model_a_precision
+      model_a_precision_lift
+      model_b_flagged_count
+      model_b_flagged_rate
+      model_b_true_positives
+      model_b_recall
+      model_b_precision
+      model_b_precision_lift
+      model_a_f1
+      model_b_f1
+      model_b_extra_flagged
+      model_b_extra_true_positives
+  } -> {
+    extend: {
+      dimension:
+        // Gaps from the random benchmark, in percentage points.
+        // Recall gap: a random rule that flags the same share of inspections
+        // catches that same share of failures, so the benchmark is the workload
+        // (the dashed diagonal). Precision gap: random picking finds failures
+        // at the overall failure rate.
+        a_recall_gap_pp is (model_a_recall - model_a_flagged_rate) * 100
+        b_recall_gap_pp is (model_b_recall - model_b_flagged_rate) * 100
+        a_precision_gap_pp is (model_a_precision - evaluation_failure_rate) * 100
+        b_precision_gap_pp is (model_b_precision - evaluation_failure_rate) * 100
+
+        // Practical trade-off: extra inspections Model B flags (beyond A) per
+        // extra failure it catches; and, for comparison, how many inspections
+        // random picking needs per failure found (1 / failure rate).
+        extra_flagged_per_extra_failure is
+          pick null when model_b_extra_true_positives = 0
+          else model_b_extra_flagged / model_b_extra_true_positives
+        random_inspections_per_failure is
+          pick null when evaluation_fail_count = 0
+          else evaluation_count / evaluation_fail_count
+        recall_direction is
+          pick 'higher recall than' when model_b_recall > model_a_recall
+          pick 'lower recall than' when model_b_recall < model_a_recall
+          else 'the same recall as'
+        f1_direction is
+          pick 'higher F1' when model_b_f1 > model_a_f1
+          pick 'lower F1' when model_b_f1 < model_a_f1
+          else 'the same F1'
+
+        // Formatted pieces for the text-style tooltip designs.
+        t_n is format!string('{:,}', evaluation_count)
+        t_base is coalesce(format!string('{:.1f}%', evaluation_failure_rate * 100), 'n/a')
+        t_a_flagged is format!string('{:,}', model_a_flagged_count)
+        t_b_flagged is format!string('{:,}', model_b_flagged_count)
+        t_a_tp is format!string('{:,}', model_a_true_positives)
+        t_b_tp is format!string('{:,}', model_b_true_positives)
+        t_a_work is coalesce(format!string('{:.1f}%', model_a_flagged_rate * 100), 'n/a')
+        t_b_work is coalesce(format!string('{:.1f}%', model_b_flagged_rate * 100), 'n/a')
+        t_a_rec is coalesce(format!string('{:.1f}%', model_a_recall * 100), 'n/a')
+        t_b_rec is coalesce(format!string('{:.1f}%', model_b_recall * 100), 'n/a')
+        t_a_prec is coalesce(format!string('{:.1f}%', model_a_precision * 100), 'n/a')
+        t_b_prec is coalesce(format!string('{:.1f}%', model_b_precision * 100), 'n/a')
+        t_a_rgap is coalesce(format!string('{:+.1f} pp', (model_a_recall - model_a_flagged_rate) * 100), 'n/a')
+        t_b_rgap is coalesce(format!string('{:+.1f} pp', (model_b_recall - model_b_flagged_rate) * 100), 'n/a')
+        t_a_pgap is coalesce(format!string('{:+.1f} pp', (model_a_precision - evaluation_failure_rate) * 100), 'n/a')
+        t_b_pgap is coalesce(format!string('{:+.1f} pp', (model_b_precision - evaluation_failure_rate) * 100), 'n/a')
+        t_a_lift is coalesce(format!string('{:.2f}', model_a_precision_lift), 'n/a')
+        t_b_lift is coalesce(format!string('{:.2f}', model_b_precision_lift), 'n/a')
+        t_b_rgap_vs_a is coalesce(format!string('{:+.1f} pp', (model_b_recall - model_a_recall) * 100), 'n/a')
+        t_a_f1 is coalesce(format!string('{:.3f}', model_a_f1), 'n/a')
+        t_b_f1 is coalesce(format!string('{:.3f}', model_b_f1), 'n/a')
+        t_extra is format!string('{:,}', model_b_extra_flagged)
+        t_extra_tp is format!string('{:,}', model_b_extra_true_positives)
+        t_per_failure is coalesce(format!string('{:.1f}', model_b_extra_flagged / nullif(model_b_extra_true_positives, 0)), 'n/a')
+        t_random_per_failure is coalesce(format!string('{:.1f}', evaluation_count / nullif(evaluation_fail_count, 0)), 'n/a')
+    }
+    select:
+      evaluation_count
+      evaluation_fail_count
+      evaluation_failure_rate
+      model_a_flagged_count
+      model_a_flagged_rate
+      model_a_true_positives
+      model_a_recall
+      model_a_precision
+      model_a_precision_lift
+      a_recall_gap_pp
+      a_precision_gap_pp
+      model_b_flagged_count
+      model_b_flagged_rate
+      model_b_true_positives
+      model_b_recall
+      model_b_precision
+      model_b_precision_lift
+      b_recall_gap_pp
+      b_precision_gap_pp
+      model_a_f1
+      model_b_f1
+      model_b_extra_flagged
+      model_b_extra_true_positives
+      extra_flagged_per_extra_failure
+      random_inspections_per_failure
+      // Narrative lines (one per sentence), shared by every text tooltip.
+      a_line_sample is concat('Model A: ', t_a_flagged, ' of ', t_n, ' inspections flagged')
+      b_line_sample is concat('Model B: ', t_b_flagged, ' of ', t_n, ' inspections flagged')
+      a_line_recall is concat('Workload ', t_a_work, ', recall ', t_a_rec, ' (', t_a_tp, ' failures caught)')
+      b_line_recall is concat('Workload ', t_b_work, ', recall ', t_b_rec, ' (', t_b_tp, ' failures caught)')
+      a_line_random_recall is concat('Recall vs. random at this workload: ', t_a_rgap)
+      b_line_random_recall is concat('Recall vs. random at this workload: ', t_b_rgap)
+      a_line_precision is concat('Precision ', t_a_prec, ' vs. ', t_base, ' random: ', t_a_pgap, ' (lift ', t_a_lift, ')')
+      b_line_precision is concat('Precision ', t_b_prec, ' vs. ', t_base, ' random: ', t_b_pgap, ' (lift ', t_b_lift, ')')
+      // Plain-English summary sentences (comparatives computed, not written in).
+      line_headline is concat('Model B has ', recall_direction, ' Model A (', t_a_rec, ' → ', t_b_rec, ', ', t_b_rgap_vs_a, ') and ', f1_direction, ' (', t_a_f1, ' → ', t_b_f1, ').')
+      line_tradeoff is
+        pick concat('Model B flags ', t_extra, ' more inspections than Model A but catches no additional failures in this selection.')
+          when model_b_extra_true_positives = 0
+        else concat('Model B flags ', t_extra, ' more inspections than Model A and catches ', t_extra_tp, ' more failures: about ', t_per_failure, ' extra inspections for each extra failure caught. Picking extra inspections at random would take about ', t_random_per_failure, ' per failure found (1 ÷ the ', t_base, ' failure rate).')
+      line_efficiency is concat(t_a_prec, ' of Model A\'s and ', t_b_prec, ' of Model B\'s flagged inspections failed, vs. ', t_base, ' if inspections were picked at random (lift ', t_a_lift, ' and ', t_b_lift, '; 1.00 = random).')
+  }
+}

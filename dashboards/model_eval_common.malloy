@@ -1,0 +1,55 @@
+##! experimental.givens
+// Shared include for the Model A vs Model B dashboards (model_comparison and
+// model_tradeoff). It has no `# artifact` tag, so dashboard discovery skips it.
+//
+// It adds only comparison BASELINES, each built from the existing model
+// measures (never from raw fields), so they follow whatever filters a
+// dashboard applies, exactly like the measures they are made of.
+import "../food_inspections.malloy"
+import "../givens.malloy"
+
+source: model_eval is inspections extend {
+  measure:
+    #" F1 of a rule that flags every evaluation inspection: precision = the actual failure rate, recall = 100%.
+    # label="Baseline F1: Flag Everyone" number="0.000"
+    flag_everyone_f1 is
+      pick null when evaluation_fail_count = 0
+      else 2 * evaluation_failure_rate / (1 + evaluation_failure_rate)
+
+    #" F1 of flagging inspections at random at Model A's workload: precision = actual failure rate, recall = A's share flagged.
+    # label="Baseline F1: Random at A's Workload" number="0.000"
+    random_f1_at_a_workload is
+      pick null when evaluation_fail_count = 0 or model_a_flagged_count = 0
+      else 2 * evaluation_failure_rate * model_a_flagged_rate
+        / (evaluation_failure_rate + model_a_flagged_rate)
+
+    #" F1 of flagging inspections at random at Model B's workload: precision = actual failure rate, recall = B's share flagged.
+    # label="Baseline F1: Random at B's Workload" number="0.000"
+    random_f1_at_b_workload is
+      pick null when evaluation_fail_count = 0 or model_b_flagged_count = 0
+      else 2 * evaluation_failure_rate * model_b_flagged_rate
+        / (evaluation_failure_rate + model_b_flagged_rate)
+
+    #" Share of Model B's extra inspections (beyond A) that found a failure.
+    # label="B − A: Fail Rate of Extra Inspections" percent
+    extra_inspection_hit_rate is
+      pick null when model_b_extra_flagged = 0
+      else model_b_extra_true_positives / model_b_extra_flagged
+
+    // Differences between two RATES are expressed in percentage points (pp):
+    // (B rate − A rate) × 100. e.g. 82.1% → 88.6% is +6.5 pp.
+    #" Model B's share flagged minus Model A's, in percentage points.
+    # label="B − A: Workload (pp)" number="+0.0;-0.0;0.0"
+    workload_change_pp is (model_b_flagged_rate - model_a_flagged_rate) * 100
+
+    #" Model B's recall minus Model A's, in percentage points.
+    # label="B − A: Recall (pp)" number="+0.0;-0.0;0.0"
+    recall_change_pp is (model_b_recall - model_a_recall) * 100
+
+    #" Model B's precision minus Model A's, in percentage points.
+    # label="B − A: Precision (pp)" number="+0.0;-0.0;0.0"
+    precision_change_pp is (model_b_precision - model_a_precision) * 100
+
+    # label="B − A: F1" number="+0.000;-0.000;0.000"
+    f1_change is model_b_f1 - model_a_f1
+}

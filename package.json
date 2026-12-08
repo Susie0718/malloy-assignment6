@@ -1,0 +1,8 @@
+{
+  "name": "malloy-assignment-6",
+  "private": true,
+  "description": "Front-end dependency for the Plotly dashboard version (dashboards/tradeoff_plotly.jsx).",
+  "dependencies": {
+    "plotly.js-dist-min": "^4.3.1"
+  }
+}
